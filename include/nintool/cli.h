@@ -1,0 +1,70 @@
+#pragma once
+
+#include <CLI11.hpp>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace nintool {
+
+struct ConvertOptions {
+  std::string input;
+  std::string output;
+  std::string format = "rvz";
+  std::string compression = "zstd";
+  int level = 0;
+  uint32_t block = 131072;
+  bool scrub = false;
+  bool decrypt = false;
+  bool encrypt = false;
+};
+
+struct VerifyOptions {
+  std::string input;
+  std::string algorithm = "all";
+  std::vector<std::string> redump;
+};
+
+struct ExtractOptions {
+  std::string input;
+  std::string output_dir;
+  std::string partition = "DATA";
+  std::string single;
+  bool list_only = false;
+  bool gameonly = false;
+  bool quiet = false;
+};
+
+struct InfoOptions {
+  std::string input;
+  bool json = false;
+  bool show_block_size = false;
+  bool show_compression = false;
+  bool show_level = false;
+};
+
+struct ListOptions {
+  std::vector<std::string> inputs;
+};
+
+struct GenOptions {
+  std::string input_dir;
+  std::string output;
+};
+
+CLI::App* make_convert_cmd(CLI::App& parent, ConvertOptions& opts);
+CLI::App* make_verify_cmd(CLI::App& parent, VerifyOptions& opts);
+CLI::App* make_extract_cmd(CLI::App& parent, ExtractOptions& opts);
+CLI::App* make_info_cmd(CLI::App& parent, InfoOptions& opts);
+CLI::App* make_list_cmd(CLI::App& parent, ListOptions& opts);
+CLI::App* make_gen_cmd(CLI::App& parent, GenOptions& opts);
+
+int run_convert(const ConvertOptions& opts);
+int run_verify(const VerifyOptions& opts);
+int run_extract(const ExtractOptions& opts);
+int run_info(const InfoOptions& opts);
+int run_list(const ListOptions& opts);
+int run_gen(const GenOptions& opts);
+
+}  // namespace nintool

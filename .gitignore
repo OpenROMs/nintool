@@ -1,0 +1,19 @@
+/build/
+/build-*/
+/cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# Cargo output (vendor/nod is built in the CMake binary dir, but be safe)
+/target/
+vendor/nod/target/
+
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.pdb
+*.dSYM/
+.DS_Store
