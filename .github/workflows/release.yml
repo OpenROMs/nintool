@@ -67,7 +67,6 @@ jobs:
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         run: |
-          vcpkg install openssl:x64-windows zlib:x64-windows
           cmake -B build -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 

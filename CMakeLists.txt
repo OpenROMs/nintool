@@ -82,8 +82,13 @@ target_include_directories(nintool PRIVATE
 target_link_libraries(nintool PRIVATE
   ${NOD_STATIC_LIB}
   OpenSSL::Crypto
-  ZLIB::ZLIB
   Threads::Threads)
+
+# nod-ffi embeds zlib when built with compress-zlib; linking the system zlib
+# too produces duplicate symbols on MSVC.
+if(NOT MSVC)
+  target_link_libraries(nintool PRIVATE ZLIB::ZLIB)
+endif()
 
 if(UNIX)
   # Resolve absolute paths so keg-only Homebrew libraries (zstd, bzip2, xz) link.
