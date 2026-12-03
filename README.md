@@ -21,7 +21,7 @@
 | CISO   | ✅   | —     |
 | NFS    | ✅   | —     |
 | TGC    | ✅   | —     |
-| NKit2  | ✅   | —     |
+| NKit2  | ❌   | —     |
 
 ## Commands
 
@@ -84,6 +84,8 @@ nintool gen -i out/ -o rebuilt.iso
 - `--scrub` is forwarded to nodtool for RVZ/WIA; ISO and GCZ output warn that
   it is not applied.
 - Input format is auto-detected; only `--format` for output is required.
+- NKit2 images are not supported: nod has no NKit reader, so nintool cannot
+  open them either.
 
 ## License
 
