@@ -104,7 +104,8 @@ if(UNIX)
 endif()
 
 if(MSVC)
-  target_link_libraries(nintool PRIVATE userenv ws2_32 bcrypt ntdll advapi32)
+  # Synchronization.lib provides WaitOnAddress/WakeByAddress*, used by Rust std.
+  target_link_libraries(nintool PRIVATE userenv ws2_32 bcrypt ntdll advapi32 Synchronization)
 endif()
 
 # Ship nodtool next to nintool so `nintool convert -f rvz` works out of the box.
