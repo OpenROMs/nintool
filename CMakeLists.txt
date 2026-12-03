@@ -86,7 +86,13 @@ target_link_libraries(nintool PRIVATE
   Threads::Threads)
 
 if(UNIX)
-  target_link_libraries(nintool PRIVATE dl m pthread bz2 zstd lzma)
+  # Resolve absolute paths so keg-only Homebrew libraries (zstd, bzip2, xz) link.
+  find_library(BZ2_LIBRARY NAMES bz2 REQUIRED)
+  find_library(ZSTD_LIBRARY NAMES zstd REQUIRED)
+  find_library(LZMA_LIBRARY NAMES lzma REQUIRED)
+  target_link_libraries(nintool PRIVATE
+    ${BZ2_LIBRARY} ${ZSTD_LIBRARY} ${LZMA_LIBRARY}
+    dl m pthread)
   if(NOT APPLE)
     target_link_libraries(nintool PRIVATE util)
   endif()
