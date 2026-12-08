@@ -7,9 +7,19 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <process.h>
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
+
+#if !defined(_WIN32)
+extern char** environ;
 #endif
 
 #include <algorithm>
@@ -171,17 +181,26 @@ void write_iso(Disc& disc, const std::string& out_path) {
   std::fclose(f);
 }
 
-std::string shell_quote(const std::string& s) {
-  std::string out = "'";
-  for (char c : s) {
-    if (c == '\'') {
-      out += "'\\''";
-    } else {
-      out.push_back(c);
-    }
-  }
-  out += "'";
-  return out;
+// Runs an argv vector without a shell. Going through std::system() would need
+// platform-specific quoting (cmd.exe ignores POSIX single quotes) and would
+// treat metacharacters in a filename as syntax.
+int run_process(const std::vector<std::string>& args) {
+  std::vector<char*> argv;
+  argv.reserve(args.size() + 1);
+  for (const std::string& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
+  argv.push_back(nullptr);
+
+#if defined(_WIN32)
+  const intptr_t rc = _spawnvp(_P_WAIT, argv[0], argv.data());
+  return rc < 0 ? 127 : static_cast<int>(rc);
+#else
+  pid_t pid = 0;
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) != 0) return 127;
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0) return 127;
+  if (WIFEXITED(status)) return WEXITSTATUS(status);
+  return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+#endif
 }
 
 std::string executable_dir() {
@@ -308,14 +327,18 @@ void convert_with_nodtool(const ConvertOptions& opts, const std::string& format)
     compression = (format == "wia" ? "lzma:" : "zstd:") + std::to_string(opts.level);
   }
 
-  std::string cmd = shell_quote(nodtool) + " convert";
-  if (opts.scrub) cmd += " -s";
-  if (opts.decrypt) cmd += " --decrypt";
-  if (opts.encrypt) cmd += " --encrypt";
-  if (!compression.empty()) cmd += " -c " + shell_quote(compression);
-  cmd += " " + shell_quote(opts.input) + " " + shell_quote(opts.output);
+  std::vector<std::string> argv{nodtool, "convert"};
+  if (opts.scrub) argv.emplace_back("-s");
+  if (opts.decrypt) argv.emplace_back("--decrypt");
+  if (opts.encrypt) argv.emplace_back("--encrypt");
+  if (!compression.empty()) {
+    argv.emplace_back("-c");
+    argv.push_back(compression);
+  }
+  argv.push_back(opts.input);
+  argv.push_back(opts.output);
 
-  const int rc = std::system(cmd.c_str());
+  const int rc = run_process(argv);
   if (rc != 0) fail("nodtool convert failed (exit " + std::to_string(rc) + ")");
 }
 
