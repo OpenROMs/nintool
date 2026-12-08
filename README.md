@@ -70,10 +70,22 @@ nintool info -i game.iso --json
 nintool verify -i game.iso
 nintool extract -i game.iso -o out/
 nintool list -i game.iso
-nintool convert -i game.iso -o game.rvz -f rvz -c zstd -l 19
-nintool convert -i game.rvz -o game.iso -f iso
+nintool convert -i game.iso -o game.rvz -c zstd -l 19
+nintool convert -i game.rvz -o game.iso
 nintool gen -i out/ -o rebuilt.iso
 ```
+
+`convert` also accepts nodtool's positional form and infers the output format
+from the file extension, so existing nodtool call sites keep working:
+
+```sh
+nintool convert game.iso game.rvz      # same as: -i game.iso -o game.rvz -f rvz
+nintool convert game.rvz game.iso      # same as: -i game.rvz -o game.iso -f iso
+nintool convert -c zstd:19 game.iso game.rvz
+```
+
+`-f/--format` is only needed when the output name has no recognised extension
+(`.iso`, `.gcm`, `.gcz`, `.wia`, `.rvz`).
 
 `gen` builds GameCube images only; Wii partition rebuilding is not implemented.
 
@@ -83,7 +95,8 @@ nintool gen -i out/ -o rebuilt.iso
   returns a wrong hash.
 - `--scrub` is forwarded to nodtool for RVZ/WIA; ISO and GCZ output warn that
   it is not applied.
-- Input format is auto-detected; only `--format` for output is required.
+- Input format is auto-detected; the output format comes from `-f` or the
+  output file extension.
 - NKit2 images are not supported: nod has no NKit reader, so nintool cannot
   open them either.
 

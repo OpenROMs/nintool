@@ -1,6 +1,6 @@
 {
   "name": "nintool",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "GameCube/Wii disc image toolkit (DolphinTool features + nod format support)",
   "homepage": "https://github.com/OpenROMs/nintool",
   "license": "GPL-2.0-or-later",

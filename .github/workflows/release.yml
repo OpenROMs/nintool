@@ -12,21 +12,27 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: linux-x86_64
             os: ubuntu-latest
-            artifact: nintool-linux-x86_64
+            python: python3
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            python: python3
           - name: macos-arm64
             os: macos-latest
-            artifact: nintool-macos-arm64
+            python: python3
+          # macos-13 was retired 2025-12-04; macos-15-intel is the remaining
+          # GitHub-hosted x86_64 macOS image.
+          - name: macos-x86_64
+            os: macos-15-intel
+            python: python3
           - name: windows-x86_64
             os: windows-latest
-            artifact: nintool-windows-x86_64
-            experimental: true
+            python: python
 
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +47,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             build/cargo
-          key: ${{ runner.os }}-cargo-${{ hashFiles('vendor/nod/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('vendor/nod/Cargo.lock') }}
 
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
@@ -51,7 +57,8 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install openssl@3 zlib bzip2 zstd xz
+        run: |
+          brew install openssl@3 zlib bzip2 zstd xz dylibbundler
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
@@ -67,8 +74,12 @@ jobs:
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         run: |
+          # The static triplet keeps libcrypto out of the archive: the dynamic
+          # one leaves an unresolvable libcrypto-3-x64.dll import.
           cmake -B build -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
 
       - name: Build
         run: cmake --build build --config Release -j 4
@@ -77,25 +88,54 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           ./build/nintool --version
-          ./build/nintool convert --help > /dev/null
-          ./build/nintool verify --help > /dev/null
-          ./build/nintool extract --help > /dev/null
-          ./build/nintool info --help > /dev/null
-          ./build/nintool list --help > /dev/null
-          ./build/nintool gen --help > /dev/null
+          for sub in convert verify extract info list gen; do
+            ./build/nintool "$sub" --help > /dev/null
+          done
 
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         run: |
           .\build\Release\nintool.exe --version
-          .\build\Release\nintool.exe convert --help | Out-Null
+          foreach ($sub in 'convert','verify','extract','info','list','gen') {
+            .\build\Release\nintool.exe $sub --help | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Error "nintool $sub --help failed"; exit 1 }
+          }
+
+      - name: nodtool CLI compatibility test
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ${{ matrix.python }} tests/compat_test.py build/Release/nintool.exe build/Release/nodtool.exe
+          else
+            ${{ matrix.python }} tests/compat_test.py build/nintool build/nodtool
+          fi
+
+      - name: Make binaries self-contained (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          # Homebrew dylibs do not exist on a clean Mac, so bundle them next to
+          # the executables and rewrite the load commands.
+          mkdir -p dist/libs
+          for bin in nintool nodtool; do
+            cp "build/$bin" dist/
+            dylibbundler -od -b -x "dist/$bin" -d dist/libs -p @executable_path/libs/
+          done
+          if otool -L dist/nintool dist/nodtool | grep -E '^\s+/(opt/homebrew|usr/local)'; then
+            echo "::error::unbundled Homebrew dylib remains in the macOS binaries"
+            exit 1
+          fi
+          codesign --force --sign - dist/libs/*.dylib
+          codesign --force --sign - dist/nintool dist/nodtool
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          cp build/nintool build/nodtool dist/
-          tar -czf ${{ matrix.artifact }}.tar.gz -C dist .
+          if [ "${{ runner.os }}" != "macOS" ]; then
+            cp build/nintool build/nodtool dist/
+          fi
+          cp README.md LICENSE CHANGELOG.md dist/
+          tar -czf nintool-${{ matrix.name }}.tar.gz -C dist .
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -103,14 +143,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build\Release\nintool.exe dist\
           Copy-Item build\Release\nodtool.exe dist\
-          Compress-Archive -Path dist\* -DestinationPath ${{ matrix.artifact }}.zip
+          Copy-Item README.md, LICENSE, CHANGELOG.md dist\
+          if (Select-String -Path dist\nintool.exe -Pattern 'libcrypto-3-x64\.dll' -Quiet) {
+            Write-Error 'nintool.exe still imports libcrypto-3-x64.dll'
+            exit 1
+          }
+          Compress-Archive -Path dist\* -DestinationPath nintool-${{ matrix.name }}.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: nintool-${{ matrix.name }}
           path: |
-            *.tar.gz
-            *.zip
+            nintool-*.tar.gz
+            nintool-*.zip
           if-no-files-found: error
 
   release:

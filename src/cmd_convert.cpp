@@ -1,10 +1,24 @@
 #include <zlib.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,6 +32,30 @@ namespace nintool {
 namespace {
 
 constexpr uint8_t kGczMagic[4] = {0x01, 0xC0, 0x0B, 0xB1};
+
+#if defined(_WIN32)
+constexpr const char* kNodtoolName = "nodtool.exe";
+constexpr char kPathSeparator = ';';
+#else
+constexpr const char* kNodtoolName = "nodtool";
+constexpr char kPathSeparator = ':';
+#endif
+
+std::string lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// Mirrors nodtool's own extension sniffing so `convert in out.rvz` behaves the
+// same in both tools.
+std::optional<Format> format_from_path(const std::string& path) {
+  const std::string ext = lower(fs::path(path).extension().string());
+  if (ext == ".iso" || ext == ".gcm") return Format::Iso;
+  if (ext == ".gcz") return Format::Gcz;
+  if (ext == ".wia") return Format::Wia;
+  if (ext == ".rvz") return Format::Rvz;
+  return std::nullopt;
+}
 
 void put_le32(uint8_t* p, uint32_t v) {
   p[0] = static_cast<uint8_t>(v);
@@ -146,24 +184,48 @@ std::string shell_quote(const std::string& s) {
   return out;
 }
 
+std::string executable_dir() {
+#if defined(_WIN32)
+  char buf[MAX_PATH];
+  const DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) {
+    return fs::path(std::string(buf, static_cast<size_t>(n))).parent_path().string();
+  }
+#elif defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string buf(size + 1, '\0');
+  if (_NSGetExecutablePath(buf.data(), &size) == 0) {
+    std::error_code ec;
+    const fs::path resolved = fs::weakly_canonical(fs::path(buf.c_str()), ec);
+    return (ec ? fs::path(buf.c_str()) : resolved).parent_path().string();
+  }
+#else
+  std::error_code ec;
+  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
+  if (!ec) return self.parent_path().string();
+#endif
+  return {};
+}
+
 std::string find_nodtool() {
   if (const char* env = std::getenv("NINTOOL_NODTOOL"); env != nullptr && *env != '\0') {
     return env;
   }
   std::error_code ec;
-  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-  if (!ec) {
-    const fs::path sibling = self.parent_path() / "nodtool";
+  const std::string exe_dir = executable_dir();
+  if (!exe_dir.empty()) {
+    const fs::path sibling = fs::path(exe_dir) / kNodtoolName;
     if (fs::exists(sibling, ec)) return sibling.string();
   }
   if (const char* path_env = std::getenv("PATH"); path_env != nullptr) {
     std::string paths(path_env);
     size_t start = 0;
     while (start <= paths.size()) {
-      const size_t end = paths.find(':', start);
+      const size_t end = paths.find(kPathSeparator, start);
       const std::string dir = paths.substr(start, end == std::string::npos ? std::string::npos : end - start);
       if (!dir.empty()) {
-        const fs::path candidate = fs::path(dir) / "nodtool";
+        const fs::path candidate = fs::path(dir) / kNodtoolName;
         if (fs::exists(candidate, ec)) return candidate.string();
       }
       if (end == std::string::npos) break;
@@ -173,18 +235,77 @@ std::string find_nodtool() {
   return {};
 }
 
+// Canonical compression name plus level, parsed from nodtool's "name[:level]".
+struct CompressionSpec {
+  std::string name;
+  int level = 0;
+  bool explicit_level = false;
+};
+
+CompressionSpec parse_compression(const std::string& value) {
+  CompressionSpec spec;
+  const size_t sep = value.find_first_of(":.");
+  const std::string raw_name = lower(value.substr(0, sep));
+  if (sep != std::string::npos) {
+    const std::string level_str = value.substr(sep + 1);
+    size_t consumed = 0;
+    try {
+      spec.level = std::stoi(level_str, &consumed);
+    } catch (const std::exception&) {
+      consumed = 0;
+    }
+    if (consumed != level_str.size()) {
+      fail("invalid compression level in '" + value + "'");
+    }
+    spec.explicit_level = true;
+  }
+
+  // Accept nodtool's aliases so the two CLIs stay interchangeable.
+  if (raw_name.empty() || raw_name == "none") {
+    spec.name = "none";
+  } else if (raw_name == "bz2" || raw_name == "bzip2") {
+    spec.name = "bzip2";
+  } else if (raw_name == "deflate" || raw_name == "gz" || raw_name == "gzip") {
+    spec.name = "deflate";
+  } else if (raw_name == "lzma") {
+    spec.name = "lzma";
+  } else if (raw_name == "lzma2" || raw_name == "xz") {
+    spec.name = "lzma2";
+  } else if (raw_name == "zst" || raw_name == "zstd" || raw_name == "zstandard") {
+    spec.name = "zstd";
+  } else {
+    fail("unknown compression '" + value + "' (expected none, zstd, bzip2, lzma, lzma2 or deflate)");
+  }
+  return spec;
+}
+
+// GCZ stores deflate blocks, so only the level matters for the native writer.
+int compression_level(const ConvertOptions& opts) {
+  if (opts.compression.empty()) return opts.level;
+  const CompressionSpec spec = parse_compression(opts.compression);
+  if (spec.name == "none") return 0;
+  return spec.explicit_level ? spec.level : opts.level;
+}
+
 void convert_with_nodtool(const ConvertOptions& opts, const std::string& format) {
   const std::string nodtool = find_nodtool();
   if (nodtool.empty()) {
     fail("converting to " + format +
-         " requires the 'nodtool' binary (nod-ffi has no writer). Build it with "
+         " requires the '" + std::string(kNodtoolName) + "' binary (nod-ffi has no writer). Build it with "
          "'cargo build --release -p nodtool' or set NINTOOL_NODTOOL=/path/to/nodtool");
   }
 
-  std::string compression = opts.compression;
-  if (compression == "none") compression.clear();
-  if (!compression.empty() && opts.level > 0) {
-    compression += ":" + std::to_string(opts.level);
+  // nod's per-format default differs (RVZ: zstd, WIA: lzma), so only pass -c
+  // when the user asked for something; otherwise let nodtool pick and keep the
+  // output byte-identical to calling nodtool directly.
+  std::string compression;
+  if (!opts.compression.empty()) {
+    const CompressionSpec spec = parse_compression(opts.compression);
+    compression = spec.name;
+    const int level = spec.explicit_level ? spec.level : opts.level;
+    if (level > 0 && spec.name != "none") compression += ":" + std::to_string(level);
+  } else if (opts.level > 0) {
+    compression = (format == "wia" ? "lzma:" : "zstd:") + std::to_string(opts.level);
   }
 
   std::string cmd = shell_quote(nodtool) + " convert";
@@ -203,13 +324,16 @@ void convert_with_nodtool(const ConvertOptions& opts, const std::string& format)
 CLI::App* make_convert_cmd(CLI::App& parent, ConvertOptions& opts) {
   CLI::App* cmd = parent.add_subcommand("convert", "Convert between disc image formats");
   cmd->add_option("-i,--input", opts.input, "Input disc image (format auto-detected)")
-      ->required()
       ->check(CLI::ExistingFile);
-  cmd->add_option("-o,--output", opts.output, "Output disc image")->required();
-  cmd->add_option("-f,--format", opts.format, "Output format: iso|gcz|wia|rvz")
-      ->check(CLI::IsMember({"iso", "gcz", "wia", "rvz"}));
-  cmd->add_option("-c,--compression", opts.compression, "Compression: none|zstd|bzip2|lzma|lzma2")
-      ->check(CLI::IsMember({"none", "zstd", "bzip2", "lzma", "lzma2"}));
+  cmd->add_option("-o,--output", opts.output, "Output disc image");
+  // nodtool takes these positionally; accepting both keeps nintool a drop-in.
+  cmd->add_option("input_file", opts.input_arg, "Input disc image (nodtool-compatible positional)")
+      ->check(CLI::ExistingFile);
+  cmd->add_option("output_file", opts.output_arg, "Output disc image (nodtool-compatible positional)");
+  cmd->add_option("-f,--format", opts.format,
+                  "Output format: iso|gcz|wia|rvz (default: infer from the output extension)");
+  cmd->add_option("-c,--compression", opts.compression,
+                  "Compression: none|zstd|bzip2|lzma|lzma2|deflate, optionally 'name:level'");
   cmd->add_option("-l,--level", opts.level, "Compression level");
   cmd->add_option("-b,--block", opts.block, "Block size in bytes");
   cmd->add_flag("-s,--scrub", opts.scrub, "Scrub junk data");
@@ -218,9 +342,28 @@ CLI::App* make_convert_cmd(CLI::App& parent, ConvertOptions& opts) {
   return cmd;
 }
 
-int run_convert(const ConvertOptions& opts) {
-  const std::optional<Format> format = parse_format(opts.format);
-  if (!format) fail("unknown output format '" + opts.format + "'");
+int run_convert(const ConvertOptions& raw_opts) {
+  ConvertOptions opts = raw_opts;
+  if (opts.input.empty()) opts.input = opts.input_arg;
+  if (opts.output.empty()) opts.output = opts.output_arg;
+  if (opts.input.empty()) {
+    fail("missing input disc image (pass it positionally or with -i/--input)");
+  }
+  if (opts.output.empty()) {
+    fail("missing output path (pass it positionally or with -o/--output)");
+  }
+
+  std::optional<Format> format;
+  if (opts.format.empty()) {
+    format = format_from_path(opts.output);
+    if (!format) {
+      fail("cannot infer the output format from '" + opts.output +
+           "'; pass -f/--format (iso, gcz, wia or rvz)");
+    }
+  } else {
+    format = parse_format(lower(opts.format));
+    if (!format) fail("unknown output format '" + opts.format + "'");
+  }
   if (opts.decrypt && opts.encrypt) fail("--decrypt and --encrypt are mutually exclusive");
 
   const NodPartitionEncryption encryption = opts.decrypt
@@ -233,13 +376,17 @@ int run_convert(const ConvertOptions& opts) {
     std::fprintf(stderr, "nintool: warning: --scrub is not applied to %s output\n",
                  format_name(*format));
   }
+  if (*format == Format::Iso && !opts.compression.empty() &&
+      parse_compression(opts.compression).name != "none") {
+    std::fprintf(stderr, "nintool: warning: ISO output is uncompressed; ignoring --compression\n");
+  }
 
   switch (*format) {
     case Format::Iso:
       write_iso(disc, opts.output);
       break;
     case Format::Gcz:
-      write_gcz(disc, opts.output, opts.block, opts.level);
+      write_gcz(disc, opts.output, opts.block, compression_level(opts));
       break;
     case Format::Wia:
     case Format::Rvz:

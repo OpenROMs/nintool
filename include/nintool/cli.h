@@ -11,8 +11,13 @@ namespace nintool {
 struct ConvertOptions {
   std::string input;
   std::string output;
-  std::string format = "rvz";
-  std::string compression = "zstd";
+  // Positional forms of the two above, accepted for nodtool compatibility.
+  std::string input_arg;
+  std::string output_arg;
+  // Empty means "infer from the output extension", like nodtool does.
+  std::string format;
+  // Empty means "leave the format default". Accepts "name" or "name:level".
+  std::string compression;
   int level = 0;
   uint32_t block = 131072;
   bool scrub = false;
