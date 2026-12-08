@@ -114,17 +114,26 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # Homebrew dylibs do not exist on a clean Mac, so bundle them next to
-          # the executables and rewrite the load commands.
-          mkdir -p dist/libs
-          for bin in nintool nodtool; do
-            cp "build/$bin" dist/
-            dylibbundler -od -b -x "dist/$bin" -d dist/libs -p @executable_path/libs/
+          # the executables and rewrite the load commands. dylibbundler wipes
+          # its output directory on every run, so bundle into a private dir per
+          # binary and merge the results.
+          mkdir -p dist
+          cp build/nintool build/nodtool dist/
+          dylibbundler -od -b -x dist/nintool -d dist/libs -p @executable_path/libs/
+          for bin in nodtool; do
+            if otool -L "dist/$bin" | grep -qE '^\s+/(opt/homebrew|usr/local)'; then
+              dylibbundler -od -b -x "dist/$bin" -d "dist/libs-$bin" -p @executable_path/libs/
+              cp -Rn "dist/libs-$bin/." dist/libs/
+              rm -rf "dist/libs-$bin"
+            fi
           done
           if otool -L dist/nintool dist/nodtool | grep -E '^\s+/(opt/homebrew|usr/local)'; then
             echo "::error::unbundled Homebrew dylib remains in the macOS binaries"
             exit 1
           fi
-          codesign --force --sign - dist/libs/*.dylib
+          if ls dist/libs/*.dylib > /dev/null 2>&1; then
+            codesign --force --sign - dist/libs/*.dylib
+          fi
           codesign --force --sign - dist/nintool dist/nodtool
 
       - name: Package (Unix)
