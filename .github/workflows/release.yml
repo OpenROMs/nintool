@@ -101,47 +101,46 @@ jobs:
             if ($LASTEXITCODE -ne 0) { Write-Error "nintool $sub --help failed"; exit 1 }
           }
 
-      - name: nodtool CLI compatibility test
+      # The reference nodtool is built only to cross-check the containers
+      # nintool writes. It is never shipped.
+      - name: Build reference nodtool
+        shell: bash
+        run: cargo build --release --manifest-path vendor/nod/Cargo.toml -p nodtool --target-dir build/cargo
+
+      - name: Round-trip and interoperability test
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
-            ${{ matrix.python }} tests/compat_test.py build/Release/nintool.exe build/Release/nodtool.exe
+            ref="build/cargo/release/nodtool.exe"
+            ${{ matrix.python }} tests/compat_test.py build/Release/nintool.exe "$ref"
           else
-            ${{ matrix.python }} tests/compat_test.py build/nintool build/nodtool
+            ref="build/cargo/release/nodtool"
+            ${{ matrix.python }} tests/compat_test.py build/nintool "$ref"
           fi
 
       - name: Make binaries self-contained (macOS)
         if: runner.os == 'macOS'
         run: |
           # Homebrew dylibs do not exist on a clean Mac, so bundle them next to
-          # the executables and rewrite the load commands. dylibbundler wipes
-          # its output directory on every run, so bundle into a private dir per
-          # binary and merge the results.
+          # the executable and rewrite the load commands.
           mkdir -p dist
-          cp build/nintool build/nodtool dist/
+          cp build/nintool dist/
           dylibbundler -od -b -x dist/nintool -d dist/libs -p @executable_path/libs/
-          for bin in nodtool; do
-            if otool -L "dist/$bin" | grep -qE '^\s+/(opt/homebrew|usr/local)'; then
-              dylibbundler -od -b -x "dist/$bin" -d "dist/libs-$bin" -p @executable_path/libs/
-              cp -Rn "dist/libs-$bin/." dist/libs/
-              rm -rf "dist/libs-$bin"
-            fi
-          done
-          if otool -L dist/nintool dist/nodtool | grep -E '^\s+/(opt/homebrew|usr/local)'; then
-            echo "::error::unbundled Homebrew dylib remains in the macOS binaries"
+          if otool -L dist/nintool | grep -E '^\s+/(opt/homebrew|usr/local)'; then
+            echo "::error::unbundled Homebrew dylib remains in the macOS binary"
             exit 1
           fi
           if ls dist/libs/*.dylib > /dev/null 2>&1; then
             codesign --force --sign - dist/libs/*.dylib
           fi
-          codesign --force --sign - dist/nintool dist/nodtool
+          codesign --force --sign - dist/nintool
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" != "macOS" ]; then
-            cp build/nintool build/nodtool dist/
+            cp build/nintool dist/
           fi
           cp README.md LICENSE CHANGELOG.md dist/
           tar -czf nintool-${{ matrix.name }}.tar.gz -C dist .
@@ -151,7 +150,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build\Release\nintool.exe dist\
-          Copy-Item build\Release\nodtool.exe dist\
           Copy-Item README.md, LICENSE, CHANGELOG.md dist\
           if (Select-String -Path dist\nintool.exe -Pattern 'libcrypto-3-x64\.dll' -Quiet) {
             Write-Error 'nintool.exe still imports libcrypto-3-x64.dll'

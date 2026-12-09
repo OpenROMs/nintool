@@ -80,13 +80,39 @@ std::vector<PartitionEntry> Disc::partitions() const {
 
   std::vector<PartitionEntry> out;
   out.reserve(count);
-  for (const auto& p : raw) out.push_back({p.index, p.kind, p.data_size});
+  for (const auto& p : raw) {
+    PartitionEntry entry;
+    entry.index = p.index;
+    entry.kind = p.kind;
+    entry.data_size = p.data_size;
+    entry.start_sector = p.start_sector;
+    entry.data_start_sector = p.data_start_sector;
+    entry.data_end_sector = p.data_end_sector;
+    entry.has_encryption = p.has_encryption;
+    entry.has_hashes = p.has_hashes;
+    std::memcpy(entry.key.data(), p.key, entry.key.size());
+    out.push_back(entry);
+  }
 
   // GameCube images have no partition table; the disc root acts as partition 0.
   if (out.empty() && !is_wii()) {
-    out.push_back({0, NOD_PARTITION_KIND_DATA, size()});
+    PartitionEntry entry;
+    entry.index = 0;
+    entry.kind = NOD_PARTITION_KIND_DATA;
+    entry.data_size = size();
+    out.push_back(entry);
   }
   return out;
+}
+
+uint64_t Disc::partition_fst_end(uint32_t index) const {
+  Partition part = open_partition(index);
+  const PartitionBlobs blobs = part.blobs();
+  if (blobs.boot.size() < 0x440) return 0;
+  // BB2 lives at 0x420; Wii stores the FST offset and size shifted right by 2.
+  const uint32_t fst_offset = read_be32(blobs.boot.data() + 0x424) * 4u;
+  const uint32_t fst_size = read_be32(blobs.boot.data() + 0x428) * 4u;
+  return static_cast<uint64_t>(fst_offset) + fst_size;
 }
 
 Partition Disc::open_partition(uint32_t index) const {

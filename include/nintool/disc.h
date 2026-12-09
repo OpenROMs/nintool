@@ -80,6 +80,12 @@ struct PartitionEntry {
   uint32_t index = 0;
   uint32_t kind = 0;
   uint64_t data_size = 0;
+  uint32_t start_sector = 0;
+  uint32_t data_start_sector = 0;
+  uint32_t data_end_sector = 0;
+  bool has_encryption = false;
+  bool has_hashes = false;
+  std::array<uint8_t, 16> key{};
 };
 
 struct PartitionBlobs {
@@ -108,6 +114,10 @@ class Disc : public Handle {
   uint64_t size() const;
   bool is_wii() const;
   std::vector<PartitionEntry> partitions() const;
+
+  // Byte offset within a Wii partition where the FST ends, used to split the
+  // partition into its management and data segments when writing WIA/RVZ.
+  uint64_t partition_fst_end(uint32_t index) const;
 
   Partition open_partition(uint32_t index) const;
   Partition open_partition_kind(uint32_t kind) const;

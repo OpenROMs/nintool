@@ -40,28 +40,28 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --config Release
 ```
 
-Requirements: CMake ≥ 3.20, a C++17 compiler, OpenSSL, zlib, and a Rust
-toolchain ≥ 1.85 (nod uses edition 2024). Cargo builds `libnod.a` and
-`nodtool` automatically; `nodtool` is copied next to the `nintool` binary.
+Requirements: CMake ≥ 3.20, a C++17 compiler, OpenSSL, zlib, bzip2, zstd,
+liblzma, and a Rust toolchain ≥ 1.85 (nod uses edition 2024). Cargo builds
+`libnod.a` automatically.
 
-Without vcpkg, install `libssl-dev zlib1g-dev` (Debian/Ubuntu) or
-`openssl zlib` (Homebrew) and configure normally.
+Without vcpkg, install `libssl-dev zlib1g-dev libbz2-dev libzstd-dev
+liblzma-dev` (Debian/Ubuntu) or `openssl zlib bzip2 zstd xz` (Homebrew) and
+configure normally.
 
 ## Architecture
 
 ```
 nintool (C++17)
-   ├── links libnod.a  ──► nod-ffi (C ABI over the nod Rust crate)
-   │                        reads ISO/GCZ/WIA/RVZ/WBFS/CISO/NFS/TGC
-   └── invokes nodtool ──► nod's own writer, for RVZ/WIA output
+   └── links libnod.a  ──► nod-ffi (C ABI over the nod Rust crate)
+                            reads ISO/GCZ/WIA/RVZ/WBFS/CISO/NFS/TGC
 ```
 
 nod-ffi exposes a **read-only** API: it can open discs, partitions and FST
-files, but has no writer. `nintool` therefore implements ISO and GCZ output
-natively in C++ (GCZ uses zlib blocks with adler32 per block, matching nod's
-reader) and delegates RVZ/WIA to `nodtool`, which is built from the same
-vendored Rust sources and shipped alongside. No Rust code is written by this
-project; the Rust in `vendor/nod` is upstream nod, unmodified.
+files, but has no writer. `nintool` therefore implements every writer itself in
+C++ — ISO, GCZ (zlib blocks with adler32), and RVZ/WIA (zstd, bzip2, LZMA and
+LZMA2 group compression, exception lists, deduplication and RVZ packing). No
+external `nodtool` process is spawned. No Rust code is written by this project;
+the Rust in `vendor/nod` is upstream nod, unmodified.
 
 ## Usage
 
@@ -89,12 +89,25 @@ nintool convert -c zstd:19 game.iso game.rvz
 
 `gen` builds GameCube images only; Wii partition rebuilding is not implemented.
 
+## Tests
+
+```sh
+python3 tests/make_wii_fixture.py /tmp/wii.iso   # synthetic, nod-valid Wii image
+python3 tests/compat_test.py build/nintool [path/to/nodtool]
+```
+
+`compat_test.py` round-trips synthetic GameCube and Wii images through RVZ and
+WIA with every compression method, checks the ISO is byte-identical, and — when
+a reference `nodtool` is passed — verifies that nod reads nintool's containers
+and that nintool reads nod's, including WBFS and GCZ. `ctest` runs the same
+suite.
+
 ## Notes
 
 - `rcHash` (RetroAchievements) is not implemented yet and reports so; it never
   returns a wrong hash.
-- `--scrub` is forwarded to nodtool for RVZ/WIA; ISO and GCZ output warn that
-  it is not applied.
+- `--scrub` applies to WBFS and CISO only, matching nodtool; other output
+  formats warn that it is not applied.
 - Input format is auto-detected; the output format comes from `-f` or the
   output file extension.
 - NKit2 images are not supported: nod has no NKit reader, so nintool cannot

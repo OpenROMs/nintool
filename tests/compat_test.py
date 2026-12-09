@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""End-to-end check that `nintool convert` accepts nodtool's command line.
+"""End-to-end round-trip checks for nintool's native WIA/RVZ writers.
 
-OpenROM shells out to `nodtool convert <in> <out>` and relies on the output
-extension to pick the container. This builds a synthetic GameCube disc with
-`nintool gen`, then round-trips it through every container nintool can write
-using only positional arguments, and finally compares against `nodtool` when a
-copy sits next to the binaries.
+Builds a synthetic GameCube disc (with `nintool gen`) and a synthetic encrypted
+Wii disc (with `make_wii_fixture.py`), converts each one into every supported
+container/compression combination, converts it back to ISO and requires the
+result to be byte-identical to the source image.
+
+When a reference `nodtool` binary is passed as the second argument, its output
+is cross-checked as well: nintool must read nodtool's files and nodtool must
+read nintool's files back to the same ISO.
 
 Usage: compat_test.py <path-to-nintool> [<path-to-nodtool>]
 """
 
+import hashlib
 import struct
 import subprocess
 import sys
@@ -17,6 +21,21 @@ import tempfile
 from pathlib import Path
 
 GCN_MAGIC = b"\xc2\x33\x9f\x3d"
+
+# (extension, compression argument) pairs. None means "format default".
+CASES = [
+    ("rvz", None),
+    ("rvz", "zstd:1"),
+    ("rvz", "none"),
+    ("rvz", "bzip2"),
+    ("rvz", "lzma"),
+    ("rvz", "lzma2"),
+    ("wia", None),
+    ("wia", "none"),
+    ("wia", "bzip2:5"),
+    ("wia", "lzma2"),
+    ("wia", "zstd"),
+]
 
 
 def run(cmd):
@@ -29,7 +48,15 @@ def run(cmd):
     return proc
 
 
-def build_fixture(root: Path) -> Path:
+def digest(path: Path) -> str:
+    sha = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def build_gamecube_fixture(root: Path) -> Path:
     sys_dir = root / "disc" / "sys"
     files_dir = root / "disc" / "files" / "sub"
     sys_dir.mkdir(parents=True)
@@ -55,6 +82,64 @@ def build_fixture(root: Path) -> Path:
     return root / "disc"
 
 
+def roundtrip(nintool: Path, work: Path, source: Path, label: str) -> None:
+    reference = digest(source)
+    for extension, compression in CASES:
+        tag = f"{label}-{extension}-{(compression or 'default').replace(':', '-')}"
+        packed = work / f"{tag}.{extension}"
+        unpacked = work / f"{tag}-back.iso"
+        cmd = [nintool, "convert"]
+        if compression is not None:
+            cmd += ["-c", compression]
+        run(cmd + [source, packed])
+        if packed.stat().st_size == 0:
+            sys.exit(f"FAILED: {tag} produced an empty file")
+        run([nintool, "convert", packed, unpacked])
+        if digest(unpacked) != reference:
+            sys.exit(f"FAILED: {tag} round-trip is not lossless")
+
+    # Explicit -i/-o and a non-default block size must work as well.
+    explicit = work / f"{label}-explicit.rvz"
+    run([nintool, "convert", "-i", source, "-o", explicit, "-b", "65536"])
+    run([nintool, "convert", explicit, work / f"{label}-explicit.iso"])
+    if digest(work / f"{label}-explicit.iso") != reference:
+        sys.exit(f"FAILED: {label} -b 65536 round-trip is not lossless")
+
+
+def cross_check(nintool: Path, nodtool: Path, work: Path, source: Path, label: str) -> None:
+    """nintool and nodtool must read each other's containers."""
+    reference = digest(source)
+    for extension in ("rvz", "wia"):
+        ours = work / f"{label}-ours.{extension}"
+        theirs = work / f"{label}-theirs.{extension}"
+        run([nintool, "convert", source, ours])
+        run([nodtool, "convert", source, theirs])
+        run([nodtool, "convert", ours, work / f"{label}-ours-by-nod.iso"])
+        run([nintool, "convert", theirs, work / f"{label}-theirs-by-nintool.iso"])
+        for produced in ("ours-by-nod", "theirs-by-nintool"):
+            path = work / f"{label}-{produced}.iso"
+            if digest(path) != reference:
+                sys.exit(f"FAILED: {label} {extension} cross-read ({produced}) differs")
+
+
+def read_only_containers(nintool: Path, nodtool: Path, work: Path, source: Path, label: str) -> None:
+    """OpenROM converts WBFS/GCZ back to ISO, so nintool must read both."""
+    reference = digest(source)
+    for extension in ("wbfs", "gcz"):
+        packed = work / f"{label}-ref.{extension}"
+        run([nodtool, "convert", source, packed])
+        unpacked = work / f"{label}-{extension}-back.iso"
+        run([nintool, "convert", packed, unpacked])
+        if digest(unpacked) != reference:
+            sys.exit(f"FAILED: {label} {extension} -> ISO is not lossless")
+
+    ours = work / f"{label}-ours.gcz"
+    run([nintool, "convert", source, ours])
+    run([nodtool, "convert", ours, work / f"{label}-ours-gcz.iso"])
+    if digest(work / f"{label}-ours-gcz.iso") != reference:
+        sys.exit(f"FAILED: {label} nintool GCZ is not readable by nodtool")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -63,45 +148,23 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        disc = build_fixture(work)
-        source_iso = work / "game.iso"
-        run([nintool, "gen", "-i", disc, "-o", source_iso])
-        reference = source_iso.read_bytes()
 
-        # Positional in/out plus extension sniffing: the exact nodtool shape.
-        for ext in ("rvz", "gcz", "wia"):
-            packed = work / f"packed.{ext}"
-            unpacked = work / f"unpacked-{ext}.iso"
-            run([nintool, "convert", source_iso, packed])
-            run([nintool, "convert", packed, unpacked])
-            if unpacked.read_bytes() != reference:
-                sys.exit(f"FAILED: {ext} round-trip is not lossless")
-
-        # The -i/-o form must keep working too.
-        explicit = work / "explicit.rvz"
-        run([nintool, "convert", "-i", source_iso, "-o", explicit])
-        if explicit.stat().st_size == 0:
-            sys.exit("FAILED: -i/-o produced an empty file")
-
-        # "name:level" compression, as nodtool accepts it.
-        run([nintool, "convert", "-c", "zstd:19", source_iso, work / "leveled.rvz"])
-
+        gc_dir = build_gamecube_fixture(work)
+        gc_iso = work / "game.iso"
+        run([nintool, "gen", "-i", gc_dir, "-o", gc_iso])
+        roundtrip(nintool, work, gc_iso, "gc")
         if nodtool is not None and nodtool.exists():
-            for ext in ("rvz", "wia"):
-                theirs = work / f"nod-{ext}.{ext}"
-                ours = work / f"nintool-{ext}.{ext}"
-                run([nodtool, "convert", source_iso, theirs])
-                run([nintool, "convert", source_iso, ours])
-                if theirs.read_bytes() != ours.read_bytes():
-                    sys.exit(f"FAILED: {ext} output differs from nodtool's")
-            theirs_iso = work / "nod-back.iso"
-            ours_iso = work / "nintool-back.iso"
-            run([nodtool, "convert", work / "nod-rvz.rvz", theirs_iso])
-            run([nintool, "convert", work / "nod-rvz.rvz", ours_iso])
-            if theirs_iso.read_bytes() != ours_iso.read_bytes():
-                sys.exit("FAILED: RVZ -> ISO output differs from nodtool's")
+            cross_check(nintool, nodtool, work, gc_iso, "gc")
+            read_only_containers(nintool, nodtool, work, gc_iso, "gc")
 
-    print("compat_test: all nodtool-compatible convert paths OK")
+        wii_iso = work / "wii.iso"
+        run([sys.executable, Path(__file__).with_name("make_wii_fixture.py"), wii_iso])
+        roundtrip(nintool, work, wii_iso, "wii")
+        if nodtool is not None and nodtool.exists():
+            cross_check(nintool, nodtool, work, wii_iso, "wii")
+            read_only_containers(nintool, nodtool, work, wii_iso, "wii")
+
+    print("compat_test: all WIA/RVZ round-trips are lossless")
     return 0
 
 

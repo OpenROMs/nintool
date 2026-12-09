@@ -2,24 +2,28 @@
 
 ## 1.0.0
 
-First release with a stable CLI.
+First release with a stable CLI. `nintool` no longer shells out to `nodtool`:
+every writer is implemented in C++.
 
-- `convert` is now a drop-in replacement for `nodtool convert`: it accepts the
-  same positional `<input> <output>` arguments, infers the output container
-  from the extension when `-f/--format` is omitted, and accepts
-  `-c/--compression` as `name` or `name:level` with nodtool's aliases
-  (`zst`/`zstd`/`zstandard`, `bz2`/`bzip2`, `lzma2`/`xz`, `deflate`/`gz`).
-  Output is byte-identical to nodtool for RVZ and WIA.
-- Fixed RVZ/WIA to ISO conversion, which previously failed because the
-  compression flag was forwarded to nodtool even for uncompressed targets.
-- Fixed `-c` defaulting to zstd for WIA, which produced different (and larger)
-  archives than nodtool's lzma default.
-- `nodtool` is located next to the executable on macOS and Windows as well as
-  Linux.
+- **Native RVZ/WIA writer.** Group compression for zstd, bzip2, LZMA and LZMA2,
+  per-group deduplication, RVZ packing of Wii partition data, WIA/RVZ exception
+  lists and the WIA purge-free layout. Output is verified against upstream
+  `nod` in both directions (nod reads nintool's containers, nintool reads
+  nod's) for GameCube and Wii, with every compression method.
+- **Native GCZ writer** with zlib blocks and per-block adler32, matching nod's
+  reader.
+- `convert` is a drop-in replacement for `nodtool convert`: same positional
+  `<input> <output>` arguments, output container inferred from the extension
+  when `-f/--format` is omitted, and `-c/--compression` as `name` or
+  `name:level` with nodtool's aliases (`zst`/`zstd`/`zstandard`, `bz2`/`bzip2`,
+  `lzma2`/`xz`, `deflate`/`gz`). WIA defaults to LZMA, RVZ to zstd, as in nod.
+- Reads WBFS, CISO, NFS and TGC as well as ISO, GCZ, WIA and RVZ.
+- `tests/compat_test.py` round-trips synthetic GameCube and Wii images through
+  every writable container and cross-checks against a reference `nodtool`;
+  `ctest` runs the same suite.
 - Release archives are self-contained on macOS (bundled dylibs) and Windows
-  (static OpenSSL/CRT).
-- Added `tests/compat_test.py`, which round-trips a generated disc through every
-  writable container and compares against nodtool.
+  (static OpenSSL/CRT) and are built for Linux x86_64/arm64, macOS x86_64/arm64
+  and Windows x86_64.
 
 ## 0.1.0
 

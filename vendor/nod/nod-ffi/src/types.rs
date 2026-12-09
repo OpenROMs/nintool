@@ -294,6 +294,18 @@ pub struct NodPartitionInfo {
     pub kind: u32,
     /// Data region size in bytes.
     pub data_size: u64,
+    /// Start sector of the partition (ticket/TMD/cert/H3 header area).
+    pub start_sector: u32,
+    /// Start sector of the partition's (usually encrypted) data region.
+    pub data_start_sector: u32,
+    /// End sector of the partition's (usually encrypted) data region.
+    pub data_end_sector: u32,
+    /// Whether the partition data is encrypted on disc.
+    pub has_encryption: bool,
+    /// Whether the partition data hashes are present on disc.
+    pub has_hashes: bool,
+    /// The decrypted title key (AES-128), used to re-encrypt partition data.
+    pub key: [u8; 16],
 }
 
 impl From<&PartitionInfo> for NodPartitionInfo {
@@ -302,6 +314,12 @@ impl From<&PartitionInfo> for NodPartitionInfo {
             index: p.index as u32,
             kind: partition_kind_to_u32(&p.kind),
             data_size: p.data_size(),
+            start_sector: p.start_sector,
+            data_start_sector: p.data_start_sector,
+            data_end_sector: p.data_end_sector,
+            has_encryption: p.has_encryption,
+            has_hashes: p.has_hashes,
+            key: p.key,
         }
     }
 }

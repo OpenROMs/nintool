@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev zlib1g-dev libbz2-dev libzstd-dev liblzma-dev ninja-build
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
+          cmake --build build
+
+      - name: Build reference nodtool
+        run: cargo build --release --manifest-path vendor/nod/Cargo.toml -p nodtool --target-dir build/cargo
+
+      - name: Test
+        run: |
+          ./build/nintool --version
+          python3 tests/compat_test.py build/nintool build/cargo/release/nodtool

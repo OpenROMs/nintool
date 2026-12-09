@@ -12,10 +12,25 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # ---------------------------------------------------------------- dependencies
-find_package(OpenSSL REQUIRED)  # MD5 / SHA1
+find_package(OpenSSL REQUIRED)  # MD5 / SHA1 / AES
 find_package(ZLIB REQUIRED)     # GCZ block compression
 find_package(Threads REQUIRED)
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
+
+# RVZ/WIA writers compress with zstd, bzip2 and liblzma.
+find_package(BZip2 REQUIRED)
+find_package(LibLZMA REQUIRED)
+find_package(zstd CONFIG QUIET)
+if(zstd_FOUND)
+  if(TARGET zstd::libzstd_static)
+    set(ZSTD_TARGET zstd::libzstd_static)
+  else()
+    set(ZSTD_TARGET zstd::libzstd_shared)
+  endif()
+else()
+  find_library(ZSTD_LIBRARY NAMES zstd libzstd REQUIRED)
+  set(ZSTD_TARGET ${ZSTD_LIBRARY})
+endif()
 
 # ------------------------------------------------------------------ nod (Rust)
 set(NOD_VENDOR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/nod)
@@ -23,37 +38,32 @@ set(NOD_CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/cargo)
 
 if(WIN32)
   set(NOD_STATIC_LIB ${NOD_CARGO_TARGET_DIR}/release/nod.lib)
-  set(NODTOOL_BIN ${NOD_CARGO_TARGET_DIR}/release/nodtool.exe)
 else()
   set(NOD_STATIC_LIB ${NOD_CARGO_TARGET_DIR}/release/libnod.a)
-  set(NODTOOL_BIN ${NOD_CARGO_TARGET_DIR}/release/nodtool)
 endif()
 
 file(GLOB_RECURSE NOD_RUST_SOURCES CONFIGURE_DEPENDS
   ${NOD_VENDOR}/nod/src/*.rs
-  ${NOD_VENDOR}/nod-ffi/src/*.rs
-  ${NOD_VENDOR}/nodtool/src/*.rs)
+  ${NOD_VENDOR}/nod-ffi/src/*.rs)
 list(APPEND NOD_RUST_SOURCES
   ${NOD_VENDOR}/Cargo.toml
   ${NOD_VENDOR}/Cargo.lock
   ${NOD_VENDOR}/nod/Cargo.toml
-  ${NOD_VENDOR}/nod-ffi/Cargo.toml
-  ${NOD_VENDOR}/nodtool/Cargo.toml)
+  ${NOD_VENDOR}/nod-ffi/Cargo.toml)
 
-# nodtool is built alongside nod-ffi: nod-ffi exposes a read-only API, so the
-# compressed writers (RVZ/WIA) are delegated to nodtool, which uses the same
-# Rust library.
+# nod-ffi provides the disc reader (including RVZ/WIA decoding). Writing is
+# implemented natively in C++, so nodtool is no longer built or shipped.
 add_custom_command(
-  OUTPUT ${NOD_STATIC_LIB} ${NODTOOL_BIN}
+  OUTPUT ${NOD_STATIC_LIB}
   COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${NOD_CARGO_TARGET_DIR}
           ${CARGO_EXECUTABLE} build --release
           --manifest-path ${NOD_VENDOR}/Cargo.toml
-          -p nod-ffi -p nodtool
+          -p nod-ffi
   DEPENDS ${NOD_RUST_SOURCES}
-  COMMENT "Building nod-ffi static library and nodtool (cargo)"
+  COMMENT "Building nod-ffi static library (cargo)"
   VERBATIM)
 
-add_custom_target(nod_rust ALL DEPENDS ${NOD_STATIC_LIB} ${NODTOOL_BIN})
+add_custom_target(nod_rust ALL DEPENDS ${NOD_STATIC_LIB})
 
 # ---------------------------------------------------------------------- nintool
 add_executable(nintool
@@ -66,10 +76,12 @@ add_executable(nintool
   src/cmd_verify.cpp
   src/cmd_list.cpp
   src/cmd_gen.cpp
+  src/io_wia.cpp
   src/hash/crc32.cpp
   src/hash/md5.cpp
   src/hash/sha1.cpp
   src/hash/rchash.cpp
+  src/hash/xxh64.cpp
 )
 
 add_dependencies(nintool nod_rust)
@@ -82,6 +94,9 @@ target_include_directories(nintool PRIVATE
 target_link_libraries(nintool PRIVATE
   ${NOD_STATIC_LIB}
   OpenSSL::Crypto
+  BZip2::BZip2
+  ${ZSTD_TARGET}
+  LibLZMA::LibLZMA
   Threads::Threads)
 
 # nod-ffi embeds zlib when built with compress-zlib; linking the system zlib
@@ -91,13 +106,7 @@ if(NOT MSVC)
 endif()
 
 if(UNIX)
-  # Resolve absolute paths so keg-only Homebrew libraries (zstd, bzip2, xz) link.
-  find_library(BZ2_LIBRARY NAMES bz2 REQUIRED)
-  find_library(ZSTD_LIBRARY NAMES zstd REQUIRED)
-  find_library(LZMA_LIBRARY NAMES lzma REQUIRED)
-  target_link_libraries(nintool PRIVATE
-    ${BZ2_LIBRARY} ${ZSTD_LIBRARY} ${LZMA_LIBRARY}
-    dl m pthread)
+  target_link_libraries(nintool PRIVATE dl m pthread)
   if(NOT APPLE)
     target_link_libraries(nintool PRIVATE util)
   endif()
@@ -108,11 +117,15 @@ if(MSVC)
   target_link_libraries(nintool PRIVATE userenv ws2_32 bcrypt ntdll advapi32 Synchronization)
 endif()
 
-# Ship nodtool next to nintool so `nintool convert -f rvz` works out of the box.
-add_custom_command(TARGET nintool POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${NODTOOL_BIN} $<TARGET_FILE_DIR:nintool>/nodtool${CMAKE_EXECUTABLE_SUFFIX}
-  COMMENT "Copying nodtool next to nintool")
-
 install(TARGETS nintool RUNTIME DESTINATION bin)
-install(PROGRAMS ${NODTOOL_BIN} DESTINATION bin)
+
+# ---------------------------------------------------------------- tests
+# The round-trip test builds a synthetic GameCube and Wii disc, converts them
+# to every supported container and verifies the ISO round-trips bit-exactly.
+enable_testing()
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME compat
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/compat_test.py
+            $<TARGET_FILE:nintool>)
+endif()

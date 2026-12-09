@@ -349,6 +349,30 @@ typedef struct NodPartitionInfo {
    * Data region size in bytes.
    */
   uint64_t data_size;
+  /**
+   * Start sector of the partition (ticket/TMD/cert/H3 header area).
+   */
+  uint32_t start_sector;
+  /**
+   * Start sector of the partition's (usually encrypted) data region.
+   */
+  uint32_t data_start_sector;
+  /**
+   * End sector of the partition's (usually encrypted) data region.
+   */
+  uint32_t data_end_sector;
+  /**
+   * Whether the partition data is encrypted on disc.
+   */
+  bool has_encryption;
+  /**
+   * Whether the partition data hashes are present on disc.
+   */
+  bool has_hashes;
+  /**
+   * The decrypted title key (AES-128), used to re-encrypt partition data.
+   */
+  uint8_t key[16];
 } NodPartitionInfo;
 
 /**

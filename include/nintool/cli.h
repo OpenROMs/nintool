@@ -19,7 +19,7 @@ struct ConvertOptions {
   // Empty means "leave the format default". Accepts "name" or "name:level".
   std::string compression;
   int level = 0;
-  uint32_t block = 131072;
+  uint32_t block = 0;  // 0 selects the format default
   bool scrub = false;
   bool decrypt = false;
   bool encrypt = false;

@@ -6,6 +6,9 @@
   "license": "GPL-2.0-or-later",
   "dependencies": [
     "openssl",
-    "zlib"
+    "zlib",
+    "bzip2",
+    "zstd",
+    "liblzma"
   ]
 }

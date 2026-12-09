@@ -1,27 +1,5 @@
 #include <zlib.h>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <process.h>
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <mach-o/dyld.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#else
-#include <spawn.h>
-#include <sys/wait.h>
-#endif
-
-#if !defined(_WIN32)
-extern char** environ;
-#endif
-
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -35,6 +13,7 @@ extern char** environ;
 #include "nintool/cli.h"
 #include "nintool/common.h"
 #include "nintool/disc.h"
+#include "nintool/io_wia.h"
 
 namespace fs = std::filesystem;
 
@@ -42,14 +21,6 @@ namespace nintool {
 namespace {
 
 constexpr uint8_t kGczMagic[4] = {0x01, 0xC0, 0x0B, 0xB1};
-
-#if defined(_WIN32)
-constexpr const char* kNodtoolName = "nodtool.exe";
-constexpr char kPathSeparator = ';';
-#else
-constexpr const char* kNodtoolName = "nodtool";
-constexpr char kPathSeparator = ':';
-#endif
 
 std::string lower(std::string s) {
   for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -181,79 +152,6 @@ void write_iso(Disc& disc, const std::string& out_path) {
   std::fclose(f);
 }
 
-// Runs an argv vector without a shell. Going through std::system() would need
-// platform-specific quoting (cmd.exe ignores POSIX single quotes) and would
-// treat metacharacters in a filename as syntax.
-int run_process(const std::vector<std::string>& args) {
-  std::vector<char*> argv;
-  argv.reserve(args.size() + 1);
-  for (const std::string& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
-  argv.push_back(nullptr);
-
-#if defined(_WIN32)
-  const intptr_t rc = _spawnvp(_P_WAIT, argv[0], argv.data());
-  return rc < 0 ? 127 : static_cast<int>(rc);
-#else
-  pid_t pid = 0;
-  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ) != 0) return 127;
-  int status = 0;
-  if (waitpid(pid, &status, 0) < 0) return 127;
-  if (WIFEXITED(status)) return WEXITSTATUS(status);
-  return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
-#endif
-}
-
-std::string executable_dir() {
-#if defined(_WIN32)
-  char buf[MAX_PATH];
-  const DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
-  if (n > 0 && n < MAX_PATH) {
-    return fs::path(std::string(buf, static_cast<size_t>(n))).parent_path().string();
-  }
-#elif defined(__APPLE__)
-  uint32_t size = 0;
-  _NSGetExecutablePath(nullptr, &size);
-  std::string buf(size + 1, '\0');
-  if (_NSGetExecutablePath(buf.data(), &size) == 0) {
-    std::error_code ec;
-    const fs::path resolved = fs::weakly_canonical(fs::path(buf.c_str()), ec);
-    return (ec ? fs::path(buf.c_str()) : resolved).parent_path().string();
-  }
-#else
-  std::error_code ec;
-  const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-  if (!ec) return self.parent_path().string();
-#endif
-  return {};
-}
-
-std::string find_nodtool() {
-  if (const char* env = std::getenv("NINTOOL_NODTOOL"); env != nullptr && *env != '\0') {
-    return env;
-  }
-  std::error_code ec;
-  const std::string exe_dir = executable_dir();
-  if (!exe_dir.empty()) {
-    const fs::path sibling = fs::path(exe_dir) / kNodtoolName;
-    if (fs::exists(sibling, ec)) return sibling.string();
-  }
-  if (const char* path_env = std::getenv("PATH"); path_env != nullptr) {
-    std::string paths(path_env);
-    size_t start = 0;
-    while (start <= paths.size()) {
-      const size_t end = paths.find(kPathSeparator, start);
-      const std::string dir = paths.substr(start, end == std::string::npos ? std::string::npos : end - start);
-      if (!dir.empty()) {
-        const fs::path candidate = fs::path(dir) / kNodtoolName;
-        if (fs::exists(candidate, ec)) return candidate.string();
-      }
-      if (end == std::string::npos) break;
-      start = end + 1;
-    }
-  }
-  return {};
-}
-
 // Canonical compression name plus level, parsed from nodtool's "name[:level]".
 struct CompressionSpec {
   std::string name;
@@ -306,40 +204,93 @@ int compression_level(const ConvertOptions& opts) {
   return spec.explicit_level ? spec.level : opts.level;
 }
 
-void convert_with_nodtool(const ConvertOptions& opts, const std::string& format) {
-  const std::string nodtool = find_nodtool();
-  if (nodtool.empty()) {
-    fail("converting to " + format +
-         " requires the '" + std::string(kNodtoolName) + "' binary (nod-ffi has no writer). Build it with "
-         "'cargo build --release -p nodtool' or set NINTOOL_NODTOOL=/path/to/nodtool");
-  }
+struct ResolvedCompression {
+  WiaCompression kind = WiaCompression::Zstd;
+  int level = 19;
+  const char* name = "zstd";
+};
 
-  // nod's per-format default differs (RVZ: zstd, WIA: lzma), so only pass -c
-  // when the user asked for something; otherwise let nodtool pick and keep the
-  // output byte-identical to calling nodtool directly.
-  std::string compression;
-  if (!opts.compression.empty()) {
-    const CompressionSpec spec = parse_compression(opts.compression);
-    compression = spec.name;
-    const int level = spec.explicit_level ? spec.level : opts.level;
-    if (level > 0 && spec.name != "none") compression += ":" + std::to_string(level);
-  } else if (opts.level > 0) {
-    compression = (format == "wia" ? "lzma:" : "zstd:") + std::to_string(opts.level);
-  }
+ResolvedCompression resolve_compression(const std::string& value, int level_override,
+                                        bool rvz) {
+  const std::string name = value.empty() ? (rvz ? "zstd" : "lzma") : parse_compression(value).name;
+  const int explicit_level = value.empty() ? level_override : parse_compression(value).level;
+  const bool has_level = !value.empty() ? parse_compression(value).explicit_level : level_override > 0;
 
-  std::vector<std::string> argv{nodtool, "convert"};
-  if (opts.scrub) argv.emplace_back("-s");
-  if (opts.decrypt) argv.emplace_back("--decrypt");
-  if (opts.encrypt) argv.emplace_back("--encrypt");
-  if (!compression.empty()) {
-    argv.emplace_back("-c");
-    argv.push_back(compression);
+  ResolvedCompression out;
+  if (name == "none") {
+    out.kind = WiaCompression::None;
+    out.level = 0;
+    out.name = "none";
+    return out;
   }
-  argv.push_back(opts.input);
-  argv.push_back(opts.output);
+  if (name == "deflate") {
+    fail("deflate is only supported for GCZ output; use zstd, bzip2, lzma or lzma2");
+  }
+  if (name == "bzip2") {
+    out.kind = WiaCompression::Bzip2;
+    out.level = has_level ? explicit_level : 9;
+    out.name = "bzip2";
+    if (out.level < 1 || out.level > 9) fail("bzip2 level must be between 1 and 9");
+    return out;
+  }
+  if (name == "lzma") {
+    out.kind = WiaCompression::Lzma;
+    out.level = has_level ? explicit_level : 6;
+    out.name = "lzma";
+  } else if (name == "lzma2") {
+    out.kind = WiaCompression::Lzma2;
+    out.level = has_level ? explicit_level : 6;
+    out.name = "lzma2";
+  } else {
+    out.kind = WiaCompression::Zstd;
+    out.level = has_level ? explicit_level : 19;
+    out.name = "zstd";
+    if (out.level < -22 || out.level > 22) {
+      fail("zstd level must be between -22 and 22");
+    }
+    return out;
+  }
+  if (out.level < 0 || out.level > 9) fail(std::string(out.name) + " level must be between 0 and 9");
+  return out;
+}
 
-  const int rc = run_process(argv);
-  if (rc != 0) fail("nodtool convert failed (exit " + std::to_string(rc) + ")");
+uint32_t resolve_block_size(const ConvertOptions& opts, bool rvz) {
+  uint32_t block = opts.block;
+  if (block == 0) block = rvz ? 0x20000u : 0x200000u;
+  if (rvz) {
+    if (block < 0x8000 || (block & (block - 1)) != 0) {
+      fail("RVZ block size must be a power of two of at least 32768 bytes");
+    }
+  } else if (block < 0x200000 || block % 0x200000 != 0) {
+    fail("WIA block size must be a multiple of 2097152 bytes");
+  }
+  return block;
+}
+
+void convert_to_rvz_wia(Disc& disc, const ConvertOptions& opts, bool rvz) {
+  WiaOptions wia;
+  wia.rvz = rvz;
+  wia.chunk_size = resolve_block_size(opts, rvz);
+  const ResolvedCompression compression = resolve_compression(opts.compression, opts.level, rvz);
+  wia.compression = compression.kind;
+  wia.level = compression.level;
+
+  std::printf("Compression: %s%s\n", compression.name,
+              compression.kind == WiaCompression::None
+                  ? ""
+                  : (":" + std::to_string(compression.level)).c_str());
+  std::printf("Block size: %u bytes\n", wia.chunk_size);
+  std::fflush(stdout);
+
+  int last_percent = -1;
+  write_wia_rvz(disc, opts.output, wia, [&](uint64_t done, uint64_t total) {
+    if (total == 0) return;
+    const int percent = static_cast<int>(done * 100 / total);
+    if (percent == last_percent) return;
+    last_percent = percent;
+    std::printf("Progress: %d%%\n", percent);
+    std::fflush(stdout);
+  });
 }
 
 }  // namespace
@@ -395,7 +346,8 @@ int run_convert(const ConvertOptions& raw_opts) {
                                                                 : NOD_PARTITION_ENCRYPTION_ORIGINAL);
   Disc disc(opts.input, encryption);
 
-  if (opts.scrub && (*format == Format::Iso || *format == Format::Gcz)) {
+  if (opts.scrub && *format != Format::Iso) {
+    // nodtool's scrub only applies to WBFS and CISO; keep parity and say so.
     std::fprintf(stderr, "nintool: warning: --scrub is not applied to %s output\n",
                  format_name(*format));
   }
@@ -409,11 +361,12 @@ int run_convert(const ConvertOptions& raw_opts) {
       write_iso(disc, opts.output);
       break;
     case Format::Gcz:
-      write_gcz(disc, opts.output, opts.block, compression_level(opts));
+      write_gcz(disc, opts.output, opts.block != 0 ? opts.block : 0x20000u,
+                compression_level(opts));
       break;
     case Format::Wia:
     case Format::Rvz:
-      convert_with_nodtool(opts, format_name(*format));
+      convert_to_rvz_wia(disc, opts, *format == Format::Rvz);
       break;
     default:
       fail("unsupported output format");

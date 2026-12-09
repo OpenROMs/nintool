@@ -46,6 +46,23 @@ class Sha1 {
   void* ctx_;
 };
 
+// Streaming XXH64 (seed 0), matching nod's NKit-compatible disc digest.
+class Xxh64 {
+ public:
+  explicit Xxh64(uint64_t seed = 0);
+  void update(const void* data, size_t len);
+  uint64_t value() const;  // finalised, non-destructive
+
+ private:
+  void consume(const uint8_t* p, size_t len);
+
+  uint64_t seed_;
+  uint64_t v1_, v2_, v3_, v4_;
+  uint64_t total_;
+  uint8_t buf_[32];
+  size_t buffered_;
+};
+
 // RetroAchievements hash. Returns false and leaves `out` empty when the
 // algorithm is unavailable for this disc.
 bool rc_hash(const class Disc& disc, std::string& out, std::string& why_not);
