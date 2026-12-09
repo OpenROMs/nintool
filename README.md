@@ -21,10 +21,10 @@ Prebuilt binaries are attached to every [release](https://github.com/OpenROMs/ni
 | `nintool-macos-x86_64.tar.gz` | macOS Intel |
 | `nintool-windows-x86_64.zip` | Windows x86_64 |
 
-On macOS, extract the archive whole: Homebrew's xz ships no static `liblzma`,
-so the binary resolves `liblzma.5.dylib` from the sibling `libs/` directory
-(`@executable_path/libs`). The Linux builds link OpenSSL, zlib, bzip2, zstd and
-liblzma from the system; the Windows build is fully static.
+Every archive holds a single self-contained binary: OpenSSL, zlib, bzip2,
+zstd and liblzma are linked statically on macOS and Windows, so nothing has to
+be installed alongside it. The Linux builds use the distribution's libraries
+(`libssl`, `zlib`, `libbz2`, `libzstd`, `liblzma`).
 
 ## Supported formats
 
