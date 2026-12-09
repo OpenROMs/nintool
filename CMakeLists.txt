@@ -53,12 +53,21 @@ list(APPEND NOD_RUST_SOURCES
 
 # nod-ffi provides the disc reader (including RVZ/WIA decoding). Writing is
 # implemented natively in C++, so nodtool is no longer built or shipped.
+#
+# nod-ffi's default features link the system compression libraries; the -static
+# variants compile bzip2, liblzma, zlib and zstd from source, which keeps the
+# Windows build self-contained (that is what the removed nodtool build used to
+# enable, via feature unification).
+set(NOD_FFI_FEATURES
+  compress-bzip2-static,compress-lzma-static,compress-zlib-static,compress-zstd-static)
+
 add_custom_command(
   OUTPUT ${NOD_STATIC_LIB}
   COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${NOD_CARGO_TARGET_DIR}
           ${CARGO_EXECUTABLE} build --release
           --manifest-path ${NOD_VENDOR}/Cargo.toml
           -p nod-ffi
+          --features ${NOD_FFI_FEATURES}
   DEPENDS ${NOD_RUST_SOURCES}
   COMMENT "Building nod-ffi static library (cargo)"
   VERBATIM)
