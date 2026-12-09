@@ -58,11 +58,11 @@ jobs:
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install openssl@3 zlib bzip2 zstd xz dylibbundler
-          # nod's Rust build script links -lzstd/-llzma/-lbz2 directly, so the
-          # linker has to see Homebrew's lib directories as well.
+          brew install openssl@3 zlib bzip2 zstd xz
+          # Headers come from Homebrew; the libraries are linked statically
+          # (see Configure below) so the shipped binary has no Homebrew dylib
+          # dependencies and can be distributed as a single file.
           {
-            echo "LIBRARY_PATH=$(brew --prefix zstd)/lib:$(brew --prefix xz)/lib:$(brew --prefix bzip2)/lib:$(brew --prefix zlib)/lib"
             echo "CPATH=$(brew --prefix zstd)/include:$(brew --prefix xz)/include:$(brew --prefix bzip2)/include:$(brew --prefix zlib)/include"
           } >> "$GITHUB_ENV"
 
@@ -73,8 +73,16 @@ jobs:
       - name: Configure (macOS)
         if: runner.os == 'macOS'
         run: |
+          # Static archives only: a single self-contained binary can be
+          # published as one file, which is what the OpenROM binaries mirror
+          # expects (one executable per platform).
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_FIND_LIBRARY_SUFFIXES=".a" \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DOPENSSL_USE_STATIC_LIBS=ON \
+            -DZLIB_USE_STATIC_LIBS=ON \
+            -DBZIP2_USE_STATIC_LIBS=ON \
+            -DLIBLZMA_USE_STATIC_LIBS=ON \
             -DCMAKE_PREFIX_PATH="$(brew --prefix bzip2);$(brew --prefix zstd);$(brew --prefix xz);$(brew --prefix zlib)"
 
       - name: Configure (Windows)
@@ -127,17 +135,14 @@ jobs:
       - name: Make binaries self-contained (macOS)
         if: runner.os == 'macOS'
         run: |
-          # Homebrew dylibs do not exist on a clean Mac, so bundle them next to
-          # the executable and rewrite the load commands.
+          # The build links Homebrew archives statically, so the binary must not
+          # reference any Homebrew dylib. Fail loudly if one leaks in.
           mkdir -p dist
           cp build/nintool dist/
-          dylibbundler -od -b -x dist/nintool -d dist/libs -p @executable_path/libs/
-          if otool -L dist/nintool | grep -E '^\s+/(opt/homebrew|usr/local)'; then
-            echo "::error::unbundled Homebrew dylib remains in the macOS binary"
+          otool -L dist/nintool
+          if otool -L dist/nintool | grep -E '/(opt/homebrew|usr/local)/'; then
+            echo "::error::nintool still links a Homebrew dylib"
             exit 1
-          fi
-          if ls dist/libs/*.dylib > /dev/null 2>&1; then
-            codesign --force --sign - dist/libs/*.dylib
           fi
           codesign --force --sign - dist/nintool
 
@@ -145,9 +150,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          if [ "${{ runner.os }}" != "macOS" ]; then
-            cp build/nintool dist/
-          fi
+          cp build/nintool dist/
           cp README.md LICENSE CHANGELOG.md dist/
           tar -czf nintool-${{ matrix.name }}.tar.gz -C dist .
 

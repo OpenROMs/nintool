@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- **macOS builds are self-contained.** The release binary links OpenSSL, zlib,
+  bzip2 and liblzma statically instead of shipping a `libs/` directory of
+  Homebrew dylibs, so it runs on a Mac without Homebrew and can be mirrored as
+  a single file. CI fails if any Homebrew dylib reference remains.
+- No functional changes; the container formats and CLI are unchanged.
+
 ## 1.0.0
 
 First release with a stable CLI. `nintool` no longer shells out to `nodtool`:
