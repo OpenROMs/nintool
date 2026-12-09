@@ -9,6 +9,23 @@
 > Maintained under [OpenROMs](https://github.com/OpenROMs).
 > GPL-2.0-or-later.
 
+## Download
+
+Prebuilt binaries are attached to every [release](https://github.com/OpenROMs/nintool/releases):
+
+| Archive | Platform |
+| --- | --- |
+| `nintool-linux-x86_64.tar.gz` | Linux x86_64 |
+| `nintool-linux-arm64.tar.gz` | Linux arm64 |
+| `nintool-macos-arm64.tar.gz` | macOS Apple Silicon |
+| `nintool-macos-x86_64.tar.gz` | macOS Intel |
+| `nintool-windows-x86_64.zip` | Windows x86_64 |
+
+On macOS, extract the archive whole: Homebrew's xz ships no static `liblzma`,
+so the binary resolves `liblzma.5.dylib` from the sibling `libs/` directory
+(`@executable_path/libs`). The Linux builds link OpenSSL, zlib, bzip2, zstd and
+liblzma from the system; the Windows build is fully static.
+
 ## Supported formats
 
 | Format | Read | Write |

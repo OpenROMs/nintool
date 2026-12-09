@@ -135,15 +135,38 @@ jobs:
       - name: Make binaries self-contained (macOS)
         if: runner.os == 'macOS'
         run: |
-          # The build links Homebrew archives statically, so the binary must not
-          # reference any Homebrew dylib. Fail loudly if one leaks in.
-          mkdir -p dist
+          # OpenSSL, zlib, bzip2 and zstd link statically. Homebrew's xz ships
+          # no static liblzma, so that one dylib is bundled under libs/ and
+          # resolved relative to the executable, then the archive is signed.
+          mkdir -p dist/libs
           cp build/nintool dist/
-          otool -L dist/nintool
-          if otool -L dist/nintool | grep -E '/(opt/homebrew|usr/local)/'; then
-            echo "::error::nintool still links a Homebrew dylib"
+
+          bundle() {
+            local bin="$1" dep name
+            for dep in $(otool -L "$bin" | awk '/\/(opt\/homebrew|usr\/local)\//{print $1}'); do
+              name="$(basename "$dep")"
+              if [ ! -f "dist/libs/$name" ]; then
+                cp "$dep" "dist/libs/$name"
+                chmod u+w "dist/libs/$name"
+                install_name_tool -id "@executable_path/libs/$name" "dist/libs/$name"
+              fi
+              install_name_tool -change "$dep" "@executable_path/libs/$name" "$bin"
+            done
+          }
+
+          bundle dist/nintool
+          for lib in dist/libs/*.dylib; do
+            [ -e "$lib" ] || continue
+            bundle "$lib"
+          done
+
+          otool -L dist/nintool dist/libs/*.dylib 2>/dev/null || true
+          if otool -L dist/nintool dist/libs/*.dylib 2>/dev/null | grep -E '/(opt/homebrew|usr/local)/'; then
+            echo "::error::nintool still references an absolute Homebrew path"
             exit 1
           fi
+
+          codesign --force --sign - dist/libs/*.dylib
           codesign --force --sign - dist/nintool
 
       - name: Package (Unix)
