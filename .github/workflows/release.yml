@@ -59,6 +59,12 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install openssl@3 zlib bzip2 zstd xz dylibbundler
+          # nod's Rust build script links -lzstd/-llzma/-lbz2 directly, so the
+          # linker has to see Homebrew's lib directories as well.
+          {
+            echo "LIBRARY_PATH=$(brew --prefix zstd)/lib:$(brew --prefix xz)/lib:$(brew --prefix bzip2)/lib:$(brew --prefix zlib)/lib"
+            echo "CPATH=$(brew --prefix zstd)/include:$(brew --prefix xz)/include:$(brew --prefix bzip2)/include:$(brew --prefix zlib)/include"
+          } >> "$GITHUB_ENV"
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
