@@ -206,7 +206,7 @@ int compression_level(const ConvertOptions& opts) {
 
 struct ResolvedCompression {
   WiaCompression kind = WiaCompression::Zstd;
-  int level = 19;
+  int level = 5;
   const char* name = "zstd";
 };
 
@@ -243,7 +243,7 @@ ResolvedCompression resolve_compression(const std::string& value, int level_over
     out.name = "lzma2";
   } else {
     out.kind = WiaCompression::Zstd;
-    out.level = has_level ? explicit_level : 19;
+    out.level = has_level ? explicit_level : 5;
     out.name = "zstd";
     if (out.level < -22 || out.level > 22) {
       fail("zstd level must be between -22 and 22");
@@ -308,7 +308,8 @@ CLI::App* make_convert_cmd(CLI::App& parent, ConvertOptions& opts) {
                   "Output format: iso|gcz|wia|rvz (default: infer from the output extension)");
   cmd->add_option("-c,--compression", opts.compression,
                   "Compression: none|zstd|bzip2|lzma|lzma2|deflate, optionally 'name:level'");
-  cmd->add_option("-l,--level", opts.level, "Compression level");
+  cmd->add_option("-l,--level", opts.level,
+                  "Compression level (defaults: zstd 5, bzip2 9, lzma/lzma2 6)");
   cmd->add_option("-b,--block", opts.block, "Block size in bytes");
   cmd->add_flag("-s,--scrub", opts.scrub, "Scrub junk data");
   cmd->add_flag("--decrypt", opts.decrypt, "Force decryption of Wii partitions");

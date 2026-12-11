@@ -9,7 +9,7 @@
 
 int main(int argc, char** argv) {
   CLI::App app{"nintool - GameCube/Wii disc image toolkit", "nintool"};
-  app.set_version_flag("-V,--version", "nintool 1.0.1");
+  app.set_version_flag("-V,--version", "nintool 1.0.2");
   app.require_subcommand(0, 1);
 
   nintool::ConvertOptions convert;

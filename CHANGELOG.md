@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2
+
+- **RVZ/WIA zstd now defaults to level 5 instead of 19.** Level 19 was a
+  size-first choice that cost roughly 19x the encode time for about 9% smaller
+  files on real disc payloads (40 MiB of shared libraries: 11.0 s / 13.20 MB at
+  19 versus 0.6 s / 14.37 MB at 5). Level 5 matches Dolphin's default and is
+  closer to upstream `nodtool`, which uses zstd 3. Pass `-l 19` or
+  `-c zstd:19` to keep the old behaviour; nothing about the container changes,
+  so existing images read back identically.
+- `convert --help` now lists the per-codec default levels.
+
 ## 1.0.1
 
 - **macOS builds are self-contained.** The release binary links OpenSSL, zlib,

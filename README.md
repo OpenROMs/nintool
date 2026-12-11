@@ -104,6 +104,10 @@ nintool convert -c zstd:19 game.iso game.rvz
 `-f/--format` is only needed when the output name has no recognised extension
 (`.iso`, `.gcm`, `.gcz`, `.wia`, `.rvz`).
 
+Compression defaults follow the format: RVZ/WIA uses zstd level 5, LZMA and
+LZMA2 level 6, bzip2 level 9, and GCZ deflate level 6. Pass `-l 19` for the
+smallest (and much slower) RVZ.
+
 `gen` builds GameCube images only; Wii partition rebuilding is not implemented.
 
 ## Tests
