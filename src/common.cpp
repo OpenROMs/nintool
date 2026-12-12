@@ -1,6 +1,11 @@
 #include "nintool/common.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <random>
 
 namespace nintool {
 
@@ -56,6 +61,59 @@ FstTable parse_fst(const uint8_t* data, size_t len) {
   }
 
   return table;
+}
+
+namespace fs = std::filesystem;
+
+std::string make_temp_dir(const std::string& prefix) {
+  static std::atomic<uint64_t> counter{0};
+  const auto stamp = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+  std::random_device rd;
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    const fs::path path = fs::temp_directory_path() /
+                          (prefix + std::to_string(stamp) + "-" +
+                           std::to_string(counter.fetch_add(1)) + "-" + std::to_string(rd()));
+    std::error_code ec;
+    if (fs::create_directory(path, ec) && !ec) return path.string();
+  }
+  fail("cannot create a temporary directory");
+}
+
+void remove_dir(const std::string& path) {
+  std::error_code ec;
+  fs::remove_all(fs::path(path), ec);
+}
+
+std::vector<uint8_t> read_file(const std::string& path) {
+  std::ifstream in(fs::path(path), std::ios::binary);
+  if (!in) fail("cannot read '" + path + "'");
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (size < 0) fail("cannot read '" + path + "'");
+  in.seekg(0, std::ios::beg);
+  std::vector<uint8_t> data(static_cast<size_t>(size));
+  if (size > 0) in.read(reinterpret_cast<char*>(data.data()), size);
+  if (!in) fail("cannot read '" + path + "'");
+  return data;
+}
+
+void write_file(const std::string& path, const void* data, size_t len) {
+  const fs::path p(path);
+  if (p.has_parent_path()) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+  }
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  if (!out) fail("cannot write '" + path + "'");
+  if (len > 0) out.write(static_cast<const char*>(data), static_cast<std::streamsize>(len));
+  if (!out) fail("cannot write '" + path + "'");
+}
+
+uint64_t file_size(const std::string& path) {
+  std::error_code ec;
+  const auto size = fs::file_size(fs::path(path), ec);
+  if (ec) fail("cannot stat '" + path + "'");
+  return static_cast<uint64_t>(size);
 }
 
 }  // namespace nintool

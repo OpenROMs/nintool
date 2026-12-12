@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(nintool VERSION 1.0.2 LANGUAGES C CXX)
+project(nintool VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -85,6 +85,10 @@ add_executable(nintool
   src/cmd_verify.cpp
   src/cmd_list.cpp
   src/cmd_gen.cpp
+  src/cmd_dolpatch.cpp
+  src/cmd_skeletonize.cpp
+  src/cmd_gettitles.cpp
+  src/cmd_diff.cpp
   src/io_wia.cpp
   src/hash/crc32.cpp
   src/hash/md5.cpp
@@ -136,5 +140,8 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME compat
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/compat_test.py
+            $<TARGET_FILE:nintool>)
+  add_test(NAME features
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/features_test.py
             $<TARGET_FILE:nintool>)
 endif()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -158,5 +159,32 @@ struct FstTable {
 
 // Parses a raw FST. Throws Error if the blob is malformed.
 FstTable parse_fst(const uint8_t* data, size_t len);
+
+// Creates a unique, empty temporary directory and returns its path.
+std::string make_temp_dir(const std::string& prefix);
+
+// Best-effort recursive removal; missing paths are ignored.
+void remove_dir(const std::string& path);
+
+// Reads/writes a whole file. Throws Error on failure.
+std::vector<uint8_t> read_file(const std::string& path);
+void write_file(const std::string& path, const void* data, size_t len);
+
+inline void write_file(const std::string& path, const std::vector<uint8_t>& data) {
+  write_file(path, data.data(), data.size());
+}
+
+uint64_t file_size(const std::string& path);
+
+// RAII temporary directory, removed on scope exit.
+struct TempDir {
+  explicit TempDir(const std::string& prefix) : path(make_temp_dir(prefix)) {}
+  ~TempDir() {
+    if (!path.empty()) remove_dir(path);
+  }
+  TempDir(const TempDir&) = delete;
+  TempDir& operator=(const TempDir&) = delete;
+  std::string path;
+};
 
 }  // namespace nintool

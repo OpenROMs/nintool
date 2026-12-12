@@ -150,8 +150,8 @@ CLI::App* make_gen_cmd(CLI::App& parent, GenOptions& opts) {
   return cmd;
 }
 
-int run_gen(const GenOptions& opts) {
-  const fs::path root(opts.input_dir);
+void build_gamecube_iso(const std::string& input_dir, const std::string& output) {
+  const fs::path root(input_dir);
   const fs::path sys = root / "sys";
   const fs::path files_dir = root / "files";
 
@@ -200,8 +200,8 @@ int run_gen(const GenOptions& opts) {
   write_be32(boot.data() + 0x428, static_cast<uint32_t>(fst_size));
   write_be32(boot.data() + 0x42C, static_cast<uint32_t>(fst_size));
 
-  std::FILE* f = std::fopen(opts.output.c_str(), "wb");
-  if (f == nullptr) fail("cannot create '" + opts.output + "'");
+  std::FILE* f = std::fopen(output.c_str(), "wb");
+  if (f == nullptr) fail("cannot create '" + output + "'");
 
   write_at(f, 0, boot.data(), boot.size());
   write_at(f, kBootSize, bi2.data(), bi2.size());
@@ -210,10 +210,14 @@ int run_gen(const GenOptions& opts) {
   write_at(f, fst_offset_guess, fst.data(), fst.size());
   write_files(f, tree);
 
-  if (std::fclose(f) != 0) fail("failed to finalise '" + opts.output + "'");
+  if (std::fclose(f) != 0) fail("failed to finalise '" + output + "'");
 
-  std::printf("Wrote %s (%s, %u FST entries)\n", opts.output.c_str(),
-              human_size(fs::file_size(opts.output)).c_str(), tree.end_index);
+  std::printf("Wrote %s (%s, %u FST entries)\n", output.c_str(),
+              human_size(fs::file_size(output)).c_str(), tree.end_index);
+}
+
+int run_gen(const GenOptions& opts) {
+  build_gamecube_iso(opts.input_dir, opts.output);
   return 0;
 }
 

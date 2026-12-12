@@ -48,6 +48,10 @@ be installed alongside it. The Linux builds use the distribution's libraries
 - `info`    — display disc metadata (JSON supported)
 - `list`    — list FST file tree
 - `gen`     — build ISO from directory
+- `dolpatch` — patch a disc's main DOL (manual byte patches, region flag)
+- `skeletonize` — zero game data while keeping the disc layout
+- `gettitles` — look up a title from a wiitdb database
+- `diff`    — compare two images file by file (FST files and system blobs)
 
 ## Build
 
@@ -90,6 +94,10 @@ nintool list -i game.iso
 nintool convert -i game.iso -o game.rvz -c zstd -l 19
 nintool convert -i game.rvz -o game.iso
 nintool gen -i out/ -o rebuilt.iso
+nintool dolpatch -i game.iso -o patched.iso --patch-offset=0x1234 --patch-data=DEADBEEF
+nintool skeletonize -i game.iso -o skeleton.iso --keep-system-files
+nintool gettitles game.iso --db ~/.nintool/wiitdb.txt
+nintool diff a.iso b.iso --fast
 ```
 
 `convert` also accepts nodtool's positional form and infers the output format
@@ -115,6 +123,7 @@ smallest (and much slower) RVZ.
 ```sh
 python3 tests/make_wii_fixture.py /tmp/wii.iso   # synthetic, nod-valid Wii image
 python3 tests/compat_test.py build/nintool [path/to/nodtool]
+python3 tests/features_test.py build/nintool     # dolpatch/skeletonize/gettitles/diff
 ```
 
 `compat_test.py` round-trips synthetic GameCube and Wii images through RVZ and
@@ -133,6 +142,17 @@ suite.
   output file extension.
 - NKit2 images are not supported: nod has no NKit reader, so nintool cannot
   open them either.
+- `dolpatch` and `skeletonize` write GameCube images only. nod exposes a
+  read-only API, so both rebuild through `extract` + `gen`; Wii images can be
+  read (`--list`, `diff`, `gettitles`) but not rewritten.
+- `dolpatch --region-free` sets the boot-sector region code to `A` (All).
+  main.dol region/video patches are per-game, so the built-in signature table
+  is intentionally empty; use `--patch-offset`/`--patch-data` for a verified
+  patch. `--list` reports which signatures match.
+- `gettitles` reads the public GameTDB `wiitdb.txt` format. `--download` shells
+  out to `curl` and skips gracefully when it is unavailable.
+- `skeletonize` keeps the boot block, BI2, FST and the DOL/apploader headers so
+  the output still parses; game data becomes zeros of the same length.
 
 ## License
 
