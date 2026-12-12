@@ -35,3 +35,4 @@ jobs:
         run: |
           ./build/nintool --version
           python3 tests/compat_test.py build/nintool build/cargo/release/nodtool
+          python3 tests/features_test.py build/nintool
