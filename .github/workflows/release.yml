@@ -125,7 +125,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           ./build/nintool --version
-          for sub in convert verify extract info list gen; do
+          for sub in convert verify extract info list gen dolpatch skeletonize gettitles diff; do
             ./build/nintool "$sub" --help > /dev/null
           done
 
@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           .\build\Release\nintool.exe --version
-          foreach ($sub in 'convert','verify','extract','info','list','gen') {
+          foreach ($sub in 'convert','verify','extract','info','list','gen','dolpatch','skeletonize','gettitles','diff') {
             .\build\Release\nintool.exe $sub --help | Out-Null
             if ($LASTEXITCODE -ne 0) { Write-Error "nintool $sub --help failed"; exit 1 }
           }
