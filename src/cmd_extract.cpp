@@ -21,6 +21,18 @@ void write_blob(const fs::path& path, const std::vector<uint8_t>& data) {
   if (!out) fail("cannot write '" + path.string() + "'");
 }
 
+void write_sys_blobs(const fs::path& root, const PartitionBlobs& blobs) {
+  write_blob(root / "sys" / "boot.bin", blobs.boot);
+  write_blob(root / "sys" / "bi2.bin", blobs.bi2);
+  write_blob(root / "sys" / "apploader.bin", blobs.apploader);
+  write_blob(root / "sys" / "main.dol", blobs.dol);
+  write_blob(root / "sys" / "fst.bin", blobs.fst);
+  write_blob(root / "sys" / "ticket.bin", blobs.ticket);
+  write_blob(root / "sys" / "tmd.bin", blobs.tmd);
+  write_blob(root / "sys" / "cert.bin", blobs.cert_chain);
+  write_blob(root / "sys" / "h3.bin", blobs.h3_table);
+}
+
 void extract_file(Partition& part, const FstFile& file, const fs::path& dest) {
   Handle handle = part.open_file(file.index);
   fs::create_directories(dest.parent_path());
@@ -104,16 +116,7 @@ int run_extract(const ExtractOptions& opts) {
                                    : fs::path(opts.output_dir);
 
     if (opts.single.empty()) {
-      const PartitionBlobs blobs = part.blobs();
-      write_blob(root / "sys" / "boot.bin", blobs.boot);
-      write_blob(root / "sys" / "bi2.bin", blobs.bi2);
-      write_blob(root / "sys" / "apploader.bin", blobs.apploader);
-      write_blob(root / "sys" / "main.dol", blobs.dol);
-      write_blob(root / "sys" / "fst.bin", blobs.fst);
-      write_blob(root / "sys" / "ticket.bin", blobs.ticket);
-      write_blob(root / "sys" / "tmd.bin", blobs.tmd);
-      write_blob(root / "sys" / "cert.bin", blobs.cert_chain);
-      write_blob(root / "sys" / "h3.bin", blobs.h3_table);
+      write_sys_blobs(root, part.blobs());
     }
 
     for (const FstFile& file : fst.files) {
@@ -128,6 +131,27 @@ int run_extract(const ExtractOptions& opts) {
     std::printf("Extracted %zu file(s) to %s\n", extracted, opts.output_dir.c_str());
   }
   return 0;
+}
+
+void extract_data_partition(const std::string& input, const std::string& output_dir,
+                            bool quiet) {
+  Disc disc(input);
+  const fs::path root(output_dir);
+
+  for (const PartitionEntry& entry : disc.partitions()) {
+    if (entry.kind != NOD_PARTITION_KIND_DATA) continue;
+
+    Partition part = disc.open_partition(entry.index);
+    write_sys_blobs(root, part.blobs());
+
+    const FstTable fst = part.fst();
+    for (const FstFile& file : fst.files) {
+      extract_file(part, file, root / "files" / file.path);
+      if (!quiet) std::printf("%s\n", file.path.c_str());
+    }
+    return;
+  }
+  fail("no DATA partition found in '" + input + "'");
 }
 
 }  // namespace nintool

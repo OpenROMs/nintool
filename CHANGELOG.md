@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0
+
+- **New `dolpatch` command.** Patches a disc's main DOL with exact
+  `--patch-offset`/`--patch-data` byte pairs, `--region-free` (sets the
+  boot-sector region code to `A`) and `--vidtv`. `--list` reports which
+  built-in signatures match. Region/video patches are per-game, so the
+  signature table is conservative by design.
+- **New `skeletonize` command.** Zeroes game data (and the DOL/apploader
+  bodies) while keeping the disc layout and headers intact; `--keep` and
+  `--keep-system-files` preserve selected files.
+- **New `gettitles` command.** Looks up a title from GameTDB's `wiitdb.txt`,
+  by image or 6-character game ID, with `--db`, `--download` and `--json`.
+- **New `diff` command.** Compares two images file by file, including system
+  blobs (boot, DOL, apploader, FST, ticket, TMD, cert, H3) as well as FST
+  files; `--fast` uses CRC32, otherwise a full byte compare, with `--json`.
+  Exits non-zero when they differ.
+- `dolpatch` and `skeletonize` rebuild through `extract` + `gen` and support
+  GameCube images only, because nod is read-only and `gen` writes GameCube
+  ISOs only.
+- Added `tests/features_test.py` and a `features` ctest covering all four
+  commands on a synthetic GameCube image.
+
 ## 1.0.2
 
 - **RVZ/WIA zstd now defaults to level 5 instead of 19.** Level 19 was a
